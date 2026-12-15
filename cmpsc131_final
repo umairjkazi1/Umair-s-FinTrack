@@ -1,0 +1,414 @@
+"""
+FinTrack — Personal Budget & Expense Tracker
+CMPSC 131 Final Project — Starter Code
+Fill in the TODOs. Do not import the csv module — parse lines yourself
+with string methods, per the spec.
+"""
+
+MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
+"Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+
+class Transaction:
+    """Represents a single financial transaction."""
+    def __init__(self, date: str, description: str, category: str, amount: float):
+        self.date = date # "MM/DD/YYYY"
+        self.description = description
+        self.category = category
+        self.amount = amount
+
+    def to_line(self) -> str:
+        '''Return this transaction formatted back into a data-file line.'''
+        return f"{self.date},{self.description},{self.category},{self.amount}"
+
+    def __str__(self) -> str:
+        #return a nicely formatted, human-readable one-line summary
+        return f"{self.date} | {self.description} | {self.category} | ${self.amount}"
+
+
+class BudgetTracker:
+    """Holds all transactions and budget limits, and performs analysis."""
+    def __init__(self):
+        self.transactions = [] # list of Transaction objects
+        self.budget_limits = {} # category (str) -> monthly limit (float)
+
+
+    # ---------- Loading data ----------
+    def load_from_file(self, filename: str) -> None:
+        """Parse a comma-separated transaction file into Transaction objects."""
+        # - open the file with a `with` statement
+        file = open(filename, "r")
+        all_lines = file.readlines()
+        file.close()
+
+        # - for each line: strip it, split on ",", build a Transaction
+        for line in all_lines:
+            info_list = line.strip().split(',')
+            transaction = Transaction(info_list[0], info_list[1], info_list[2], float(info_list[3]))
+            self.transactions.append(transaction)
+
+        print(f"Loaded {len(self.transactions)} transactions.")
+        
+    def add_transaction(self, date: str, description: str, category: str, amount:
+    float) -> None:
+        """Create and store a new Transaction."""
+        transaction = Transaction(date, description, category, amount)
+        self.transactions.append(transaction)
+
+    
+    # ---------- Category summary (dictionaries) ----------
+    def category_totals(self) -> dict:
+        """Return a dict of category -> total amount spent (negative = expense)."""
+        category_totals = {}
+
+        for transaction in self.transactions:
+            if transaction.category in category_totals:
+                category_totals[transaction.category] += transaction.amount
+            else:
+                category_totals[transaction.category] = transaction.amount
+
+        return category_totals
+
+    def set_budget_limit(self, category: str, limit: float) -> None:
+        """Set/update the monthly budget limit for a category."""
+        self.budget_limits[category] = limit
+
+    def print_category_summary(self) -> None:
+        """Print each category's total and flag categories over budget."""
+        totals = self.category_totals()
+
+        for category in totals:
+            print(f"{category}: ${totals[category]:.2f}")
+
+            if category in self.budget_limits:
+                if -totals[category] > self.budget_limits[category]:
+                    print("WARNING: Over budget!")
+
+    # ---------- Monthly matrix (2D lists) ----------
+    def build_monthly_matrix(self) -> tuple:
+        """
+        Build a 2D list: rows = sorted unique categories, columns = months 1-12.
+        Returns (categories_list, matrix) where matrix[i][j] is the total
+        for categories_list[i] in month j+1.
+        """
+        categories = []
+
+        for transaction in self.transactions:
+            if transaction.category not in categories:
+                categories.append(transaction.category)
+
+        categories.sort()
+
+        matrix = []
+        for category in categories:
+            row = []
+            for month in range(12):
+                row.append(0.0)
+            matrix.append(row)
+
+        for transaction in self.transactions:
+            month = int(transaction.date.split("/")[0])
+            category_index = categories.index(transaction.category)
+
+            matrix[category_index][month - 1] += transaction.amount
+
+        return categories, matrix
+
+    def print_monthly_matrix(self) -> None:
+        """Print the monthly matrix as an aligned table with month headers."""
+        categories, matrix = self.build_monthly_matrix()
+
+        print(f"{'Category':<18}", end="")
+
+        for month in MONTHS:
+            print(f"{month:>9}", end="")
+
+        print()
+
+        for i in range(len(categories)):
+            print(f"{categories[i]:<18}", end="")
+
+            for j in range(12):
+                print(f"{matrix[i][j]:>9.2f}", end="")
+
+            print()
+
+    # ---------- Two-pointer refund matching ----------
+    def find_refund_matches(self) -> list:
+        """
+        Sort a COPY of self.transactions by amount, then use the two-pointer
+        technique (one pointer at each end of the sorted list) to find pairs
+        whose amounts sum to approximately 0 (a purchase and its refund).
+        Do NOT use a nested loop / brute-force all-pairs search here.
+        Return a list of (Transaction, Transaction) tuples.
+        """
+        sorted_transactions = sorted(self.transactions, key=lambda transaction: transaction.amount)
+        matches = []
+        left = 0
+        right = len(sorted_transactions) - 1
+
+        while left < right:
+            total = sorted_transactions[left].amount + sorted_transactions[right].amount
+
+            if abs(total) < 0.01:
+                matches.append((sorted_transactions[left], sorted_transactions[right]))
+                left += 1
+                right -= 1
+            elif total < 0:
+                left += 1
+            else:
+                right -= 1
+
+        return matches
+
+       
+    # ---------- Recursive binary search by date ----------
+    def find_transactions_by_date(self, target_date: str) -> list:
+        """
+        Sort a COPY of self.transactions by date, then use a recursive
+        binary search to locate transactions on target_date.
+        Return a list of matching Transaction objects (there may be more
+        than one on the same date).
+        """
+        sorted_transactions = self.transactions.copy()
+
+        for i in range(len(sorted_transactions)):
+            min_index = i
+
+            for j in range(i + 1, len(sorted_transactions)):
+                current_date = sorted_transactions[j].date.split("/")
+                min_date = sorted_transactions[min_index].date.split("/")
+
+                current_key = (int(current_date[2]), int(current_date[0]), int(current_date[1]))
+                min_key = (int(min_date[2]), int(min_date[0]), int(min_date[1]))
+
+                if current_key < min_key:
+                    min_index = j
+
+            temp = sorted_transactions[i]
+            sorted_transactions[i] = sorted_transactions[min_index]
+            sorted_transactions[min_index] = temp
+
+        index = self.binary_search_by_date(
+            sorted_transactions, 0, len(sorted_transactions) - 1, target_date
+        )
+
+        matches = []
+
+        if index == -1:
+            return matches
+
+        matches.append(sorted_transactions[index])
+
+        i = index - 1
+        while i >= 0 and sorted_transactions[i].date == target_date:
+            matches.append(sorted_transactions[i])
+            i -= 1
+
+        i = index + 1
+        while i < len(sorted_transactions) and sorted_transactions[i].date == target_date:
+            matches.append(sorted_transactions[i])
+            i += 1
+        return matches
+
+    def binary_search_by_date(self, transactions:list, low:int, high:int, target_date:str) -> int:
+        """Recursively search for a transaction matching the target date."""
+
+        if low > high:
+            return -1
+
+        middle = (low + high) // 2
+
+        middle_parts = transactions[middle].date.split("/")
+        target_parts = target_date.split("/")
+
+        middle_key = (int(middle_parts[2]), int(middle_parts[0]), int(middle_parts[1]))
+        target_key = (int(target_parts[2]), int(target_parts[0]), int(target_parts[1]))
+
+        if middle_key == target_key:
+            return middle
+
+        elif middle_key < target_key:
+            return self.binary_search_by_date(transactions, middle + 1, high, target_date)
+
+        else:
+            return self.binary_search_by_date(transactions, low, middle - 1, target_date)
+
+    # ---------- Export / save / load ----------
+    def export_report(self, filename: str) -> None:
+        """Write the category summary and monthly matrix to a text file."""
+        file = open(filename, "w")
+
+        file.write("CATEGORY SUMMARY\n")
+        file.write("----------------\n")
+        totals = self.category_totals()
+
+        for category, total in totals.items():
+            file.write(f"{category}: ${total:.2f}\n")
+
+        file.write("\nMONTHLY MATRIX\n")
+        file.write("--------------\n")
+
+        categories, matrix = self.build_monthly_matrix()
+
+        file.write(f"{'Category':<18}")
+
+        for month in MONTHS:
+            file.write(f"{month:<9}")
+        file.write("\n")
+
+        for i in range(len(categories)):
+            file.write(f"{categories[i]:<18}")
+
+            for j in range(12):
+                file.write(f"{matrix[i][j]:<9.2f}")
+            file.write("\n")
+        file.close()
+
+    def save_session(self, filename: str) -> None:
+        """Write all transactions and budget limits to a save file."""
+        file = open(filename, "w")
+
+        # Write all transactions
+        file.write("TRANSACTIONS\n")
+
+        for transaction in self.transactions:
+            file.write(transaction.to_line() + "\n")
+
+        file.write("BUDGET_LIMITS\n")
+
+        for category, limit in self.budget_limits.items():
+            file.write(f"{category},{limit}\n")
+
+        file.close()
+
+    def load_session(self, filename: str) -> None:
+        """Load transactions and budget limits from a save file."""
+        file = open(filename, "r")
+        all_lines = file.readlines()
+        file.close()
+
+        self.transactions = []
+        self.budget_limits = {}
+        section = ""
+
+        for line in all_lines:
+            line = line.strip()
+
+            if line == "TRANSACTIONS":
+                section = "transactions"
+            elif line == "BUDGET_LIMITS":
+                section = "budgets"
+            elif line != "":
+                info_list = line.split(",")
+
+                if section == "transactions":
+                    transaction = Transaction(
+                        info_list[0],
+                        info_list[1],
+                        info_list[2],
+                        float(info_list[3])
+                    )
+                    self.transactions.append(transaction)
+
+                elif section == "budgets":
+                    category = info_list[0]
+                    limit = float(info_list[1])
+                    self.budget_limits[category] = limit
+
+def get_valid_amount(prompt: str) -> float:
+    """Repeatedly prompt until the user enters a valid float (indefinite loop)."""
+    while True:
+        try:
+            amount = float(input(prompt))
+            return amount
+        except ValueError:
+            print("Invalid input. Please enter a valid number.")
+
+def main() -> None:
+    tracker = BudgetTracker()
+
+    while True:
+        print("\n===== FinTrack Menu =====")
+        print("1. Load transactions from file")
+        print("2. View all transactions")
+        print("3. Add a new transaction")
+        print("4. Category summary")
+        print("5. Monthly spending matrix")
+        print("6. Set a budget limit")
+        print("7. Find refund/purchase matches")
+        print("8. Search for a transaction by date")
+        print("9. Export report to file")
+        print("10. Save session")
+        print("11. Load session")
+        print("12. Quit")
+
+        choice = input("Choose an option: ").strip()
+        
+        # TODO: dispatch to the right method based on `choice`
+        if choice == "1":
+            filename = input("Enter filename: ")
+            tracker.load_from_file(filename)
+
+        elif choice == "2":
+            for transaction in tracker.transactions:
+                print(transaction)
+
+        elif choice == "3":
+            date = input("Enter date (MM/DD/YYYY): ")
+            description = input("Enter description: ")
+            category = input("Enter category: ")
+            amount = get_valid_amount("Enter amount: ")
+
+            tracker.add_transaction(date, description, category, amount)
+
+        elif choice == "4":
+            tracker.print_category_summary()
+
+        elif choice == "5":
+            tracker.print_monthly_matrix()
+
+        elif choice == "6":
+            category = input("Enter category: ")
+            limit = get_valid_amount("Enter budget limit: ")
+            tracker.set_budget_limit(category, limit)
+
+        elif choice == "7":
+            matches = tracker.find_refund_matches()
+
+            for match in matches:
+                print(match[0])
+                print(match[1])
+                print()
+
+        elif choice == "8":
+            target_date = input("Enter date (MM/DD/YYYY): ")
+            results = tracker.find_transactions_by_date(target_date)
+
+            if len(results) == 0:
+                print("No transactions found.")
+            else:
+                for transaction in results:
+                    print(transaction)
+
+        elif choice == "9":
+            filename = input("Enter filename for report: ")
+            tracker.export_report(filename)
+
+        elif choice == "10":
+            filename = input("Enter filename to save session: ")
+            tracker.save_session(filename)
+
+        elif choice == "11":
+            filename = input("Enter filename to load session: ")
+            tracker.load_session(filename)
+
+        elif choice == "12":
+            print("Goodbye!")
+            break
+
+        else:
+            print("Invalid choice(# needs to be 1-12)")
+
+if __name__ == "__main__":
+    main()
